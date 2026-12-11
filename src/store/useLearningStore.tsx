@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityLog,
   AiSettings,
@@ -11,11 +11,8 @@ import {
 } from '../types';
 import { CURATED_LESSONS, DEFAULT_CHALLENGES, buildFallbackStarterLesson } from '../data/libraryLessons';
 import { getLanguageMeta } from '../data/languages';
-import { makeWordId, normalizeTerm } from '../utils/tokenizer';
-import { readStoredValue, writeStoredValue } from './storage';
-
-const LOCAL_STORAGE_KEY = 'lektura_state_v1';
-const AI_SETTINGS_STORAGE_KEY = 'lektura_ai_settings_v1';
+import { makeWordId } from '../utils/tokenizer';
+import type { StateAction } from '../server/db/actions';
 
 const DEFAULT_AI_SETTINGS: AiSettings = {
   mode: 'cloud',
@@ -42,11 +39,7 @@ function getDateKeyOffset(daysAgo: number): string {
   return `${y}-${m}-${day}`;
 }
 
-function countWordsSimple(text: string): number {
-  return text.trim().split(/\s+/).filter(Boolean).length;
-}
-
-interface LocalSnapshot {
+interface LearningSnapshot {
   profile: UserProfile;
   words: WordEntry[];
   userLessons: Lesson[];
@@ -55,7 +48,50 @@ interface LocalSnapshot {
   lessonProgress: Record<string, { currentPage: number; completedPages: number[]; isCompleted: boolean }>;
 }
 
-function createInitialGuestState(): LocalSnapshot {
+type ApiLearningState = LearningSnapshot & { aiSettings: AiSettings };
+type ApiActionResult = { ok: boolean; reason?: string; lesson?: Lesson };
+type ApiActionResponse = { state: ApiLearningState; result?: ApiActionResult };
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'The server request failed.';
+}
+
+async function readApiResponse<T>(response: Response): Promise<T> {
+  if (!response.ok) {
+    let message = `Request failed (${response.status}).`;
+    try {
+      const body = await response.json() as { error?: unknown };
+      if (typeof body.error === 'string') message = body.error;
+    } catch {
+      // Keep the HTTP status message when the server response is not JSON.
+    }
+    throw new Error(message);
+  }
+  return response.json() as Promise<T>;
+}
+
+export async function fetchLearningState(fetcher: typeof fetch = fetch): Promise<ApiLearningState> {
+  const response = await fetcher('/api/state', {
+    cache: 'no-store',
+    credentials: 'same-origin',
+  });
+  return readApiResponse<ApiLearningState>(response);
+}
+
+export async function postLearningAction(
+  action: StateAction,
+  fetcher: typeof fetch = fetch,
+): Promise<ApiActionResponse> {
+  const response = await fetcher('/api/state/actions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify(action),
+  });
+  return readApiResponse<ApiActionResponse>(response);
+}
+
+function createInitialGuestState(): LearningSnapshot {
   const today = getTodayKey();
   const now = Date.now();
   const starterWords: WordEntry[] = [
@@ -270,32 +306,60 @@ interface LearningContextValue {
 const LearningContext = createContext<LearningContextValue | null>(null);
 
 export const LearningProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [state, setState] = useState<LocalSnapshot>(() => createInitialGuestState());
+  const [state, setState] = useState<LearningSnapshot>(() => createInitialGuestState());
   const [aiSettings, setAiSettings] = useState<AiSettings>(DEFAULT_AI_SETTINGS);
   const [isHydrated, setIsHydrated] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const actionQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const loadRequestRef = useRef<{ attempt: number; promise: Promise<ApiLearningState> } | null>(null);
 
   useEffect(() => {
-    const storage = () => window.localStorage;
-    const loadedState = readStoredValue(storage, LOCAL_STORAGE_KEY, createInitialGuestState());
-    const savedAiSettings = readStoredValue<Partial<AiSettings>>(storage, AI_SETTINGS_STORAGE_KEY, {});
+    let active = true;
+    let loadRequest = loadRequestRef.current;
+    if (!loadRequest || loadRequest.attempt !== loadAttempt) {
+      loadRequest = { attempt: loadAttempt, promise: fetchLearningState() };
+      loadRequestRef.current = loadRequest;
+    }
 
-    setState(loadedState);
-    setAiSettings({ ...DEFAULT_AI_SETTINGS, ...savedAiSettings });
-    setIsHydrated(true);
+    loadRequest.promise.then((serverState) => {
+      if (!active) return;
+      const { aiSettings: serverAiSettings, ...learningState } = serverState;
+      setState(learningState);
+      setAiSettings(serverAiSettings);
+      setLoadError(null);
+      setIsHydrated(true);
+    }).catch((error: unknown) => {
+      if (!active) return;
+      setLoadError(getErrorMessage(error));
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [loadAttempt]);
+
+  const performAction = useCallback((action: StateAction) => {
+    const request = actionQueueRef.current.then(async () => {
+      const response = await postLearningAction(action);
+      const { aiSettings: serverAiSettings, ...learningState } = response.state;
+      setState(learningState);
+      setAiSettings(serverAiSettings);
+      setActionError(null);
+      return response.result;
+    }).catch((error: unknown) => {
+      setActionError(getErrorMessage(error));
+      return null;
+    });
+
+    actionQueueRef.current = request.then(() => undefined, () => undefined);
+    return request;
   }, []);
 
   const updateAiSettings = useCallback((patch: Partial<AiSettings>) => {
-    setAiSettings((prev) => ({ ...prev, ...patch }));
-  }, []);
-
-  // Persist the learning state locally.
-  useEffect(() => {
-    writeStoredValue(() => window.localStorage, LOCAL_STORAGE_KEY, state, isHydrated);
-  }, [state, isHydrated]);
-
-  useEffect(() => {
-    writeStoredValue(() => window.localStorage, AI_SETTINGS_STORAGE_KEY, aiSettings, isHydrated);
-  }, [aiSettings, isHydrated]);
+    void performAction({ type: 'updateAiSettings', patch });
+  }, [performAction]);
 
   const activeWords = useMemo(
     () => state.words.filter((w) => w.language === state.profile.activeLanguage),
@@ -398,76 +462,18 @@ export const LearningProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     );
   }, [state.activityLogs, state.profile.activeLanguage]);
 
-  const upsertActivityLog = useCallback(
-    async (delta: Partial<Omit<ActivityLog, 'dateKey' | 'language'>>) => {
-      const today = getTodayKey();
-      const lang = state.profile.activeLanguage;
-      const existing = state.activityLogs.find((l) => l.dateKey === today && l.language === lang);
-      const nextLog: ActivityLog = {
-        dateKey: today,
-        language: lang,
-        wordsRead: Math.max(0, (existing?.wordsRead || 0) + (delta.wordsRead || 0)),
-        listeningMinutes: Math.max(0, (existing?.listeningMinutes || 0) + (delta.listeningMinutes || 0)),
-        linxCreated: Math.max(0, (existing?.linxCreated || 0) + (delta.linxCreated || 0)),
-        reviewsDone: Math.max(0, (existing?.reviewsDone || 0) + (delta.reviewsDone || 0)),
-        coinsEarned: Math.max(0, (existing?.coinsEarned || 0) + (delta.coinsEarned || 0)),
-      };
+  const setActiveLanguage = useCallback(async (langCode: string) => {
+    await performAction({ type: 'setActiveLanguage', language: langCode });
+  }, [performAction]);
 
-      const coinsGain = delta.coinsEarned || 0;
-      const isNewDay = state.profile.lastActiveDate !== today;
-      const nextStreak = isNewDay ? state.profile.streakDays + 1 : Math.max(1, state.profile.streakDays);
-      const nextProfile: UserProfile = {
-        ...state.profile,
-        coins: state.profile.coins + coinsGain,
-        streakDays: nextStreak,
-        longestStreak: Math.max(state.profile.longestStreak, nextStreak),
-        lastActiveDate: today,
-      };
-
-      setState((prev) => {
-        const filteredLogs = prev.activityLogs.filter((l) => !(l.dateKey === today && l.language === lang));
-        const nextChallenges = prev.challenges.map((c) =>
-          c.joined ? { ...c, progressWords: c.progressWords + (delta.wordsRead || 0) } : c
-        );
-        return {
-          ...prev,
-          profile: nextProfile,
-          activityLogs: [...filteredLogs, nextLog],
-          challenges: nextChallenges,
-        };
-      });
-    },
-    [state.profile, state.activityLogs]
-  );
-
-  const setActiveLanguage = useCallback(
-    async (langCode: string) => {
-      const nextProfile = { ...state.profile, activeLanguage: langCode };
-      setState((prev) => ({ ...prev, profile: nextProfile }));
-    },
-    [state.profile]
-  );
-
-  const updatePreferences = useCallback(
-    async (patch: Partial<Pick<UserProfile, 'dailyWordGoal' | 'autoMarkKnownOnPageTurn' | 'planTier' | 'displayName'>>) => {
-      const nextProfile = { ...state.profile, ...patch };
-      setState((prev) => ({ ...prev, profile: nextProfile }));
-    },
-    [state.profile]
-  );
+  const updatePreferences = useCallback(async (
+    patch: Partial<Pick<UserProfile, 'dailyWordGoal' | 'autoMarkKnownOnPageTurn' | 'planTier' | 'displayName'>>,
+  ) => {
+    await performAction({ type: 'updatePreferences', patch });
+  }, [performAction]);
 
   const saveWordStatus = useCallback(
-    async ({
-      term,
-      status,
-      definition,
-      contextSentence,
-      notes = '',
-      tags = [],
-      lessonId,
-      lessonTitle,
-      isPhrase = false,
-    }: {
+    async (input: {
       term: string;
       status: TrackedStatus;
       definition: string;
@@ -478,151 +484,24 @@ export const LearningProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       lessonTitle: string;
       isPhrase?: boolean;
     }): Promise<{ ok: boolean; reason?: string }> => {
-      const lang = state.profile.activeLanguage;
-      const norm = isPhrase ? term.trim().toLowerCase() : normalizeTerm(term, lang);
-      if (!norm) return { ok: false, reason: 'Empty term' };
-
-      const existing = state.words.find((w) => w.language === lang && w.normalizedTerm === norm);
-
-      // Check free-tier 20 Linx limit on new Linx creation or marking known past limit
-      if (!existing && freeLimits.atLinxLimit) {
-        return {
-          ok: false,
-          reason: 'Free tier limit reached (20 saved Linx). Switch to Premium in Settings for unlimited Linx.',
-        };
-      }
-
-      const id = existing?.id || makeWordId(lang, norm);
-      const now = Date.now();
-      const srsMap: Record<TrackedStatus, number> = {
-        '1': 0,
-        '2': 1,
-        '3': 3,
-        '4': 14,
-        known: 30,
-        ignored: 365,
-      };
-      const intervalDays = srsMap[status];
-
-      const nextEntry: WordEntry = {
-        id,
-        language: lang,
-        term: term.trim().slice(0, 160),
-        normalizedTerm: norm.slice(0, 160),
-        isPhrase,
-        status,
-        definition: definition.trim().slice(0, 500),
-        contextSentence: contextSentence.trim().slice(0, 1000),
-        notes: notes.trim().slice(0, 1000),
-        tags: tags.map((t) => t.trim().slice(0, 40)).filter(Boolean).slice(0, 10),
-        lessonId: lessonId.slice(0, 128),
-        lessonTitle: lessonTitle.slice(0, 200),
-        srsIntervalDays: intervalDays,
-        srsStreak: existing?.srsStreak ?? 0,
-        nextReviewAt: status === '1' ? now : now + intervalDays * 86400000,
-        reviewCount: existing?.reviewCount ?? 0,
-        createdAtMs: existing?.createdAtMs ?? now,
-        updatedAtMs: now,
-      };
-
-      setState((prev) => {
-        const others = prev.words.filter((w) => w.id !== id);
-        return { ...prev, words: [nextEntry, ...others] };
-      });
-
-      const isNewLinx = !existing && (status === '1' || status === '2' || status === '3');
-      if (isNewLinx) {
-        void upsertActivityLog({ linxCreated: 1, coinsEarned: 5 });
-      } else if (!existing && status === 'known') {
-        void upsertActivityLog({ coinsEarned: 2 });
-      }
-
-      return { ok: true };
+      if (!input.term.trim()) return { ok: false, reason: 'Empty term' };
+      const result = await performAction({ type: 'saveWordStatus', input, dateKey: getTodayKey() });
+      return result ? { ok: result.ok, reason: result.reason } : { ok: false, reason: 'Unable to save this word.' };
     },
-    [state.profile.activeLanguage, state.words, freeLimits.atLinxLimit, upsertActivityLog]
+    [performAction]
   );
 
-  const bulkUpdateWordStatus = useCallback(
-    async (wordIds: string[], status: TrackedStatus) => {
-      const now = Date.now();
-      setState((prev) => ({
-        ...prev,
-        words: prev.words.map((w) =>
-          wordIds.includes(w.id) ? { ...w, status, updatedAtMs: now } : w
-        ),
-      }));
+  const bulkUpdateWordStatus = useCallback(async (wordIds: string[], status: TrackedStatus) => {
+    await performAction({ type: 'bulkUpdateWordStatus', wordIds, status });
+  }, [performAction]);
 
-    },
-    []
-  );
+  const deleteWordEntry = useCallback(async (wordId: string) => {
+    await performAction({ type: 'deleteWordEntry', wordId });
+  }, [performAction]);
 
-  const deleteWordEntry = useCallback(
-    async (wordId: string) => {
-      setState((prev) => ({
-        ...prev,
-        words: prev.words.filter((w) => w.id !== wordId),
-      }));
-    },
-    []
-  );
-
-  const recordReviewResult = useCallback(
-    async (wordId: string, correct: boolean) => {
-      const target = state.words.find((w) => w.id === wordId);
-      if (!target) return;
-
-      const now = Date.now();
-      let nextStatus: TrackedStatus = target.status;
-      let nextStreak = target.srsStreak;
-      let nextInterval = target.srsIntervalDays;
-
-      if (correct) {
-        nextStreak += 1;
-        if (target.status === '1') {
-          nextStatus = '2';
-          nextInterval = 1;
-        } else if (target.status === '2') {
-          nextStatus = '3';
-          nextInterval = 3;
-        } else if (target.status === '3') {
-          nextStatus = '4';
-          nextInterval = 14;
-        } else {
-          nextStatus = '4';
-          nextInterval = 30;
-        }
-      } else {
-        nextStreak = 0;
-        nextInterval = 0;
-        if (target.status === '4' || target.status === 'known') {
-          nextStatus = '1';
-        } else if (target.status === '3') {
-          nextStatus = '2';
-        } else {
-          nextStatus = '1';
-        }
-      }
-
-      const nextReviewAt = correct ? now + nextInterval * 86400000 : now + 60000;
-      const updated: WordEntry = {
-        ...target,
-        status: nextStatus,
-        srsStreak: nextStreak,
-        srsIntervalDays: nextInterval,
-        nextReviewAt,
-        reviewCount: target.reviewCount + 1,
-        updatedAtMs: now,
-      };
-
-      setState((prev) => ({
-        ...prev,
-        words: prev.words.map((w) => (w.id === wordId ? updated : w)),
-      }));
-
-      void upsertActivityLog({ reviewsDone: 1, coinsEarned: correct ? 4 : 1 });
-    },
-    [state.words, upsertActivityLog]
-  );
+  const recordReviewResult = useCallback(async (wordId: string, correct: boolean) => {
+    await performAction({ type: 'recordReviewResult', wordId, correct, dateKey: getTodayKey() });
+  }, [performAction]);
 
   const recordReadingPage = useCallback(
     async (
@@ -632,89 +511,23 @@ export const LearningProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       autoKnownTerms: string[],
       lessonTitle: string
     ) => {
-      const lang = state.profile.activeLanguage;
-      const now = Date.now();
-      const newKnownEntries: WordEntry[] = [];
-
-      if (state.profile.autoMarkKnownOnPageTurn && autoKnownTerms.length > 0 && !freeLimits.atLinxLimit) {
-        for (const term of autoKnownTerms) {
-          const norm = normalizeTerm(term, lang);
-          if (!norm) continue;
-          const exists = state.words.some((w) => w.language === lang && w.normalizedTerm === norm);
-          if (!exists && !newKnownEntries.some((n) => n.normalizedTerm === norm)) {
-            newKnownEntries.push({
-              id: makeWordId(lang, norm),
-              language: lang,
-              term: term.slice(0, 160),
-              normalizedTerm: norm.slice(0, 160),
-              isPhrase: false,
-              status: 'known',
-              definition: '',
-              contextSentence: '',
-              notes: '',
-              tags: [],
-              lessonId: lessonId.slice(0, 128),
-              lessonTitle: lessonTitle.slice(0, 200),
-              srsIntervalDays: 30,
-              srsStreak: 3,
-              nextReviewAt: now + 30 * 86400000,
-              reviewCount: 0,
-              createdAtMs: now,
-              updatedAtMs: now,
-            });
-          }
-        }
-      }
-
-      setState((prev) => {
-        const prevProg = prev.lessonProgress[lessonId] || {
-          currentPage: 0,
-          completedPages: [],
-          isCompleted: false,
-        };
-        const completedPages = Array.from(new Set([...prevProg.completedPages, pageIndex]));
-        const nextUserLessons = prev.userLessons.map((l) =>
-          l.id === lessonId
-            ? { ...l, currentPage: pageIndex + 1, completedPages }
-            : l
-        );
-        return {
-          ...prev,
-          words: [...newKnownEntries, ...prev.words],
-          userLessons: nextUserLessons,
-          lessonProgress: {
-            ...prev.lessonProgress,
-            [lessonId]: {
-              currentPage: pageIndex + 1,
-              completedPages,
-              isCompleted: prevProg.isCompleted,
-            },
-          },
-        };
-      });
-
-      const coinsForPage = Math.max(2, Math.round(wordsOnPage / 25));
-      void upsertActivityLog({ wordsRead: wordsOnPage, coinsEarned: coinsForPage });
-    },
-    [
-      state.profile.activeLanguage,
-      state.profile.autoMarkKnownOnPageTurn,
-      state.words,
-      freeLimits.atLinxLimit,
-      upsertActivityLog,
-    ]
-  );
-
-  const recordListeningMinutes = useCallback(
-    async (minutes: number) => {
-      if (minutes <= 0) return;
-      await upsertActivityLog({
-        listeningMinutes: minutes,
-        coinsEarned: Math.max(1, Math.round(minutes * 3)),
+      await performAction({
+        type: 'recordReadingPage',
+        lessonId,
+        pageIndex,
+        wordsOnPage,
+        autoKnownTerms,
+        lessonTitle,
+        dateKey: getTodayKey(),
       });
     },
-    [upsertActivityLog]
+    [performAction]
   );
+
+  const recordListeningMinutes = useCallback(async (minutes: number) => {
+    if (minutes <= 0) return;
+    await performAction({ type: 'recordListeningMinutes', minutes, dateKey: getTodayKey() });
+  }, [performAction]);
 
   const importLesson = useCallback(
     async (input: {
@@ -728,73 +541,41 @@ export const LearningProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       text: string;
       transcribedMinutes?: number;
     }): Promise<{ ok: boolean; lesson?: Lesson; error?: string }> => {
-      if (freeLimits.atImportLimit) {
-        return {
-          ok: false,
-          error: 'Free tier limit reached (5 imported lessons). Switch to Premium in Settings for unlimited imports.',
-        };
+      const result = await performAction({ type: 'importLesson', input });
+      if (!result?.ok || !result.lesson) {
+        return { ok: false, error: result?.reason ?? 'Unable to import this lesson.' };
       }
-
-      const id = `imp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const cleanText = input.text.trim().slice(0, 60000);
-      const wordCount = countWordsSimple(cleanText);
-      const lesson: Lesson = {
-        id,
-        language: input.language,
-        title: input.title.trim().slice(0, 200) || 'Imported Lesson',
-        category: input.category,
-        level: input.level,
-        sourceType: input.sourceType,
-        sourceUrl: (input.sourceUrl || '').slice(0, 500),
-        youtubeId: (input.youtubeId || '').slice(0, 32),
-        text: cleanText,
-        currentPage: 0,
-        completedPages: [],
-        isCompleted: false,
-        wordCount,
-        durationMinutes: Math.max(1, Math.round(wordCount / 110)),
-      };
-
-      setState((prev) => ({
-        ...prev,
-        profile: {
-          ...prev.profile,
-          activeLanguage: input.language,
-          transcribedMinutesUsed: prev.profile.transcribedMinutesUsed + (input.transcribedMinutes || 0),
-        },
-        userLessons: [lesson, ...prev.userLessons],
-      }));
-
-      return { ok: true, lesson };
+      return { ok: true, lesson: result.lesson };
     },
-    [freeLimits.atImportLimit]
+    [performAction]
   );
 
-  const deleteUserLesson = useCallback(
-    async (lessonId: string) => {
-      setState((prev) => ({
-        ...prev,
-        userLessons: prev.userLessons.filter((l) => l.id !== lessonId),
-      }));
-    },
-    []
-  );
+  const deleteUserLesson = useCallback(async (lessonId: string) => {
+    await performAction({ type: 'deleteUserLesson', lessonId });
+  }, [performAction]);
 
-  const toggleChallenge = useCallback(
-    async (challengeId: string) => {
-      const target = state.challenges.find((c) => c.id === challengeId);
-      if (!target) return;
-      const nextJoined = !target.joined;
+  const toggleChallenge = useCallback(async (challengeId: string) => {
+    await performAction({ type: 'toggleChallenge', challengeId });
+  }, [performAction]);
 
-      setState((prev) => ({
-        ...prev,
-        challenges: prev.challenges.map((c) =>
-          c.id === challengeId ? { ...c, joined: nextJoined } : c
-        ),
-      }));
-    },
-    [state.challenges]
-  );
+  if (!isHydrated) {
+    if (!loadError) return null;
+    return (
+      <div role="alert" className="mx-auto flex max-w-lg flex-col gap-3 p-6 text-sm text-slate-700">
+        <p>Unable to load your learning data: {loadError}</p>
+        <button
+          type="button"
+          className="w-fit rounded bg-blue-700 px-3 py-2 font-medium text-white"
+          onClick={() => {
+            setLoadError(null);
+            setLoadAttempt((attempt) => attempt + 1);
+          }}
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   return (
     <LearningContext.Provider
@@ -826,7 +607,15 @@ export const LearningProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         toggleChallenge,
       }}
     >
-      {isHydrated ? children : null}
+      {actionError && (
+        <div role="alert" className="flex items-center justify-between gap-3 bg-rose-50 px-4 py-2 text-sm text-rose-800">
+          <span>Unable to save your changes: {actionError}</span>
+          <button type="button" className="font-medium underline" onClick={() => setActionError(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      {children}
     </LearningContext.Provider>
   );
 };

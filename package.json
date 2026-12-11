@@ -9,11 +9,16 @@
     "build": "next build",
     "clean": "rm -rf .next out",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/store/useLearningStore.test.tsx src/server/http.test.ts"
+    "test": "tsx --test src/store/useLearningStore.test.tsx src/server/http.test.ts src/server/db/seed.test.ts && NODE_OPTIONS=--conditions=react-server tsx --test src/server/db/repository.test.ts",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:seed": "NODE_OPTIONS=--conditions=react-server tsx src/server/db/seed.ts"
   },
   "dependencies": {
     "@google/genai": "^3.8.0",
     "@tailwindcss/postcss": "^4.3.3",
+    "better-sqlite3": "^13.2.0",
+    "drizzle-orm": "^0.45.4",
     "eslint": "^10.16.0",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
@@ -26,6 +31,7 @@
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "drizzle-kit": "^0.31.11",
     "esbuild": "^0.25.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
