@@ -1,0 +1,6 @@
+{
+  "name": "Lektura",
+  "description": "Input-based language learning platform for reading authentic texts, tracking Linx vocabulary across all content, listening to synchronized audio, and reviewing with spaced repetition.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
