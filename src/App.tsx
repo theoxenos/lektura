@@ -1,3 +1,5 @@
+'use client';
+
 import React, { useState } from 'react';
 import { AppView, Lesson } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';

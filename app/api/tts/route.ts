@@ -1,0 +1,4 @@
+import { handleTts } from '@/src/server/ai';
+
+export const runtime = 'nodejs';
+export const POST = handleTts;

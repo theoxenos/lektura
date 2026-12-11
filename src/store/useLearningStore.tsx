@@ -12,6 +12,7 @@ import {
 import { CURATED_LESSONS, DEFAULT_CHALLENGES, buildFallbackStarterLesson } from '../data/libraryLessons';
 import { getLanguageMeta } from '../data/languages';
 import { makeWordId, normalizeTerm } from '../utils/tokenizer';
+import { readStoredValue, writeStoredValue } from './storage';
 
 const LOCAL_STORAGE_KEY = 'lektura_state_v1';
 const AI_SETTINGS_STORAGE_KEY = 'lektura_ai_settings_v1';
@@ -269,50 +270,32 @@ interface LearningContextValue {
 const LearningContext = createContext<LearningContextValue | null>(null);
 
 export const LearningProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [state, setState] = useState<LocalSnapshot>(() => {
-    try {
-      const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (raw) {
-        return JSON.parse(raw) as LocalSnapshot;
-      }
-    } catch {
-      // ignore invalid storage
-    }
-    return createInitialGuestState();
-  });
+  const [state, setState] = useState<LocalSnapshot>(() => createInitialGuestState());
+  const [aiSettings, setAiSettings] = useState<AiSettings>(DEFAULT_AI_SETTINGS);
+  const [isHydrated, setIsHydrated] = useState(false);
 
-  const [aiSettings, setAiSettings] = useState<AiSettings>(() => {
-    try {
-      const raw = localStorage.getItem(AI_SETTINGS_STORAGE_KEY);
-      if (raw) {
-        return { ...DEFAULT_AI_SETTINGS, ...(JSON.parse(raw) as Partial<AiSettings>) };
-      }
-    } catch {
-      // ignore invalid storage
-    }
-    return DEFAULT_AI_SETTINGS;
-  });
+  useEffect(() => {
+    const storage = () => window.localStorage;
+    const loadedState = readStoredValue(storage, LOCAL_STORAGE_KEY, createInitialGuestState());
+    const savedAiSettings = readStoredValue<Partial<AiSettings>>(storage, AI_SETTINGS_STORAGE_KEY, {});
+
+    setState(loadedState);
+    setAiSettings({ ...DEFAULT_AI_SETTINGS, ...savedAiSettings });
+    setIsHydrated(true);
+  }, []);
 
   const updateAiSettings = useCallback((patch: Partial<AiSettings>) => {
-    setAiSettings((prev) => {
-      const next = { ...prev, ...patch };
-      try {
-        localStorage.setItem(AI_SETTINGS_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
+    setAiSettings((prev) => ({ ...prev, ...patch }));
   }, []);
 
   // Persist the learning state locally.
   useEffect(() => {
-    try {
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // ignore quota errors
-    }
-  }, [state]);
+    writeStoredValue(() => window.localStorage, LOCAL_STORAGE_KEY, state, isHydrated);
+  }, [state, isHydrated]);
+
+  useEffect(() => {
+    writeStoredValue(() => window.localStorage, AI_SETTINGS_STORAGE_KEY, aiSettings, isHydrated);
+  }, [aiSettings, isHydrated]);
 
   const activeWords = useMemo(
     () => state.words.filter((w) => w.language === state.profile.activeLanguage),
@@ -843,7 +826,7 @@ export const LearningProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         toggleChallenge,
       }}
     >
-      {children}
+      {isHydrated ? children : null}
     </LearningContext.Provider>
   );
 };

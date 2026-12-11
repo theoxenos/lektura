@@ -1,11 +1,11 @@
 import { CourseCollection, Lesson, UserChallenge } from '../types';
 
 export const COVER_IMAGES = {
-  miniStories: '/src/assets/images/cover_mini_stories_1796746758270.jpg',
-  news: '/src/assets/images/cover_news_briefing_1796746758567.jpg',
-  podcast: '/src/assets/images/cover_podcast_transcript_1796746759248.jpg',
-  japanese: '/src/assets/images/cover_japanese_essays_1796746759276.jpg',
-  literature: '/src/assets/images/cover_classic_literature_1796746760058.jpg',
+  miniStories: '/images/cover_mini_stories_1796746758270.jpg',
+  news: '/images/cover_news_briefing_1796746758567.jpg',
+  podcast: '/images/cover_podcast_transcript_1796746759248.jpg',
+  japanese: '/images/cover_japanese_essays_1796746759276.jpg',
+  literature: '/images/cover_classic_literature_1796746760058.jpg',
 };
 
 export const COURSES: CourseCollection[] = [

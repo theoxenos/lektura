@@ -21,6 +21,7 @@ The app is served at [http://localhost:3000](http://localhost:3000).
 ## Scripts
 
 - `bun run dev` — start the development server.
-- `bun run build` — build the production frontend into `dist/`.
-- `bun run start` — start the server; set `NODE_ENV=production` to serve the built frontend from `dist/`.
+- `bun run build` — build the Next.js app.
+- `bun run start` — start the production Next.js server after building.
 - `bun run lint` — run the TypeScript checks.
+- `bun run test` — run the storage-hydration and API request-boundary tests.
