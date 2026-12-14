@@ -3,11 +3,11 @@ import type { ReactNode } from 'react';
 import '../src/index.css';
 
 export const metadata: Metadata = {
-  title: 'Lektura — Input-Based Language Acquisition & Linx Reader',
-  description: 'Read authentic target-language texts, save tracked vocabulary Linx across all lessons, listen to synchronized audio, and grow your known words with spaced repetition.',
+  title: 'Lektura — Language Learning Through Reading',
+  description: 'Learn languages through authentic texts. Import web articles, YouTube videos, or audio, track vocabulary in context, listen along, and review words with spaced repetition.',
   openGraph: {
-    title: 'Lektura — Input-Based Language Acquisition',
-    description: 'Read authentic target-language texts, track every word from New to Known, and master languages through comprehensible input.',
+    title: 'Lektura — Language Learning Through Reading',
+    description: 'Read authentic texts, track vocabulary in context, listen along, and review words with spaced repetition.',
     type: 'website',
   },
   twitter: {

@@ -1,6 +1,6 @@
 {
   "name": "Lektura",
-  "description": "Input-based language learning platform for reading authentic texts, tracking Linx vocabulary across all content, listening to synchronized audio, and reviewing with spaced repetition.",
+  "description": "A language-learning reader for authentic texts, in-context vocabulary, synchronized audio, and spaced-repetition review. Import web articles, YouTube videos, or audio and track learning progress.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
