@@ -12,6 +12,7 @@ export const guestProfiles = sqliteTable('guest_profiles', {
   id: text('id').primaryKey(),
   displayName: text('display_name').notNull(),
   activeLanguage: text('active_language').notNull(),
+  readingLevel: text('reading_level', { enum: ['ALL', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2'] }).notNull().default('ALL'),
   dailyWordGoal: integer('daily_word_goal').notNull(),
   planTier: text('plan_tier', { enum: ['free', 'premium', 'premium_plus'] }).notNull(),
   coins: integer('coins').notNull(),

@@ -1,0 +1,1 @@
+ALTER TABLE `guest_profiles` ADD `reading_level` text DEFAULT 'ALL' NOT NULL;

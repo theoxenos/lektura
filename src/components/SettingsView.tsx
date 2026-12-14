@@ -320,6 +320,27 @@ export const SettingsView: React.FC = () => {
               className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
             />
           </div>
+
+          <div>
+            <label htmlFor="reading-level" className="block text-xs font-medium text-slate-600 mb-2">
+              Default Reading Level
+            </label>
+            <select
+              id="reading-level"
+              value={profile.readingLevel}
+              onChange={(e) => void updatePreferences({ readingLevel: e.target.value as typeof profile.readingLevel })}
+              className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+            >
+              <option value="ALL">All Levels</option>
+              <option value="A1">A1 Beginner</option>
+              <option value="A2">A2 Elementary</option>
+              <option value="B1">B1 Intermediate</option>
+              <option value="B2">B2 Upper-Intermediate</option>
+              <option value="C1">C1 Advanced</option>
+              <option value="C2">C2 Proficient</option>
+            </select>
+            <p className="mt-1 text-xs text-slate-500">Shared across browsers and used as the library’s default filter.</p>
+          </div>
         </div>
 
         <label className="flex items-start gap-3 pt-2 cursor-pointer">

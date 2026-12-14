@@ -2,6 +2,8 @@ export type WordStatus = 'new' | '1' | '2' | '3' | '4' | 'known' | 'ignored';
 
 export type TrackedStatus = '1' | '2' | '3' | '4' | 'known' | 'ignored';
 
+export type ReadingLevel = 'ALL' | 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
+
 export interface LanguageMeta {
   code: string;
   name: string;
@@ -81,6 +83,7 @@ export interface ActivityLog {
 export interface UserProfile {
   displayName: string;
   activeLanguage: string;
+  readingLevel: ReadingLevel;
   dailyWordGoal: number;
   planTier: 'free' | 'premium' | 'premium_plus';
   coins: number;

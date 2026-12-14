@@ -78,6 +78,14 @@ export async function fetchLearningState(fetcher: typeof fetch = fetch): Promise
   return readApiResponse<ApiLearningState>(response);
 }
 
+export async function fetchLearningProfile(fetcher: typeof fetch = fetch): Promise<UserProfile> {
+  const response = await fetcher('/api/state/profile', {
+    cache: 'no-store',
+    credentials: 'same-origin',
+  });
+  return readApiResponse<UserProfile>(response);
+}
+
 export async function postLearningAction(
   action: StateAction,
   fetcher: typeof fetch = fetch,
@@ -230,6 +238,7 @@ function createInitialGuestState(): LearningSnapshot {
     profile: {
       displayName: 'Learner',
       activeLanguage: 'es',
+      readingLevel: 'ALL',
       dailyWordGoal: 250,
       planTier: 'free',
       coins: 338,
@@ -269,7 +278,7 @@ interface LearningContextValue {
     atLinxLimit: boolean;
   };
   setActiveLanguage: (langCode: string) => Promise<void>;
-  updatePreferences: (patch: Partial<Pick<UserProfile, 'dailyWordGoal' | 'autoMarkKnownOnPageTurn' | 'planTier' | 'displayName'>>) => Promise<void>;
+  updatePreferences: (patch: Partial<Pick<UserProfile, 'dailyWordGoal' | 'autoMarkKnownOnPageTurn' | 'planTier' | 'displayName' | 'readingLevel'>>) => Promise<void>;
   aiSettings: AiSettings;
   updateAiSettings: (patch: Partial<AiSettings>) => void;
   saveWordStatus: (params: {
@@ -314,6 +323,7 @@ export const LearningProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [actionError, setActionError] = useState<string | null>(null);
   const actionQueueRef = useRef<Promise<void>>(Promise.resolve());
   const loadRequestRef = useRef<{ attempt: number; promise: Promise<ApiLearningState> } | null>(null);
+  const stateVersionRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -340,7 +350,41 @@ export const LearningProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   }, [loadAttempt]);
 
+  useEffect(() => {
+    if (!isHydrated) return;
+
+    let active = true;
+    let refreshing = false;
+    const refreshProfile = async () => {
+      if (refreshing || document.visibilityState !== 'visible') return;
+      refreshing = true;
+      const stateVersion = stateVersionRef.current;
+      try {
+        const profile = await fetchLearningProfile();
+        if (!active || stateVersion !== stateVersionRef.current) return;
+        setState((current) => {
+          const changed = (Object.keys(profile) as Array<keyof UserProfile>)
+            .some((key) => current.profile[key] !== profile[key]);
+          return changed ? { ...current, profile } : current;
+        });
+      } catch {
+        // Keep the last known profile when a background refresh fails.
+      } finally {
+        refreshing = false;
+      }
+    };
+
+    const interval = window.setInterval(() => void refreshProfile(), 15_000);
+    document.addEventListener('visibilitychange', refreshProfile);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refreshProfile);
+    };
+  }, [isHydrated]);
+
   const performAction = useCallback((action: StateAction) => {
+    stateVersionRef.current += 1;
     const request = actionQueueRef.current.then(async () => {
       const response = await postLearningAction(action);
       const { aiSettings: serverAiSettings, ...learningState } = response.state;
@@ -467,7 +511,7 @@ export const LearningProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [performAction]);
 
   const updatePreferences = useCallback(async (
-    patch: Partial<Pick<UserProfile, 'dailyWordGoal' | 'autoMarkKnownOnPageTurn' | 'planTier' | 'displayName'>>,
+    patch: Partial<Pick<UserProfile, 'dailyWordGoal' | 'autoMarkKnownOnPageTurn' | 'planTier' | 'displayName' | 'readingLevel'>>,
   ) => {
     await performAction({ type: 'updatePreferences', patch });
   }, [performAction]);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
-import { fetchLearningState, LearningProvider, postLearningAction } from './useLearningStore';
+import { fetchLearningProfile, fetchLearningState, LearningProvider, postLearningAction } from './useLearningStore';
 
 test('LearningProvider waits for the server without accessing browser storage during server rendering', () => {
   let readCount = 0;
@@ -45,7 +45,7 @@ test('LearningProvider waits for the server without accessing browser storage du
   assert.equal(fetchCount, 0);
 });
 
-test('initial state loading requests the server without cache and includes the owning browser cookie', async () => {
+test('initial state loading requests the server without cache', async () => {
   const state = {
     profile: { displayName: 'Learner', activeLanguage: 'sv' },
     words: [],
@@ -69,6 +69,23 @@ test('initial state loading requests the server without cache and includes the o
   assert.equal(requestInit?.credentials, 'same-origin');
   assert.deepEqual(loaded, state);
   assert.equal(loaded.aiSettings.localApiKey, 'secret');
+});
+
+test('profile refresh reads only the shared profile without cache', async () => {
+  const profile = { displayName: 'Learner', activeLanguage: 'sv', readingLevel: 'B2' };
+  let requestUrl = '';
+  let requestInit: RequestInit | undefined;
+
+  const loaded = await fetchLearningProfile(async (input, init) => {
+    requestUrl = String(input);
+    requestInit = init;
+    return Response.json(profile);
+  });
+
+  assert.equal(requestUrl, '/api/state/profile');
+  assert.equal(requestInit?.cache, 'no-store');
+  assert.equal(requestInit?.credentials, 'same-origin');
+  assert.deepEqual(loaded, profile);
 });
 
 test('mutations post a typed action and use the server-confirmed state', async () => {

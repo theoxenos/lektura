@@ -3,14 +3,14 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { BetterSQLite3Database, BetterSQLiteTransaction } from 'drizzle-orm/better-sqlite3';
 import type { ActivityLog, AiSettings, Lesson, TrackedStatus, UserChallenge, UserProfile, WordEntry } from '../../types';
 import { makeWordId, normalizeTerm } from '../../utils/tokenizer';
-import { BACKUP_GUEST_ID, BACKUP_SEED_KEY } from './seed';
+import { LOCAL_PROFILE_ID } from './guest';
+import { initializeProfileFromBackup, readBackupFile } from './seed';
 import { createDefaultGuestState } from './defaults';
 import type { StateAction } from './actions';
 import * as schema from './schema';
 import {
   activityLogs,
   aiSettings,
-  appMetadata,
   challenges,
   completedPages,
   guestProfiles,
@@ -178,51 +178,20 @@ function insertDefaultGuest(transaction: RepositoryTransaction, guestId: string)
 }
 
 export function createLearningRepository(db: RepositoryDatabase) {
-  function claimBackupDataset(transaction: RepositoryTransaction, guestId: string): boolean {
-    const seedState = transaction.select().from(appMetadata).where(eq(appMetadata.key, BACKUP_SEED_KEY)).get();
-    if (seedState?.value !== 'available') return false;
-
-    const backupProfile = transaction.select().from(guestProfiles).where(eq(guestProfiles.id, BACKUP_GUEST_ID)).get();
-    if (!backupProfile) throw new Error('Backup dataset is marked available, but its profile is missing.');
-
-    transaction.insert(guestProfiles).values({ ...backupProfile, id: guestId }).run();
-
-    const backupAiSettings = transaction.select().from(aiSettings).where(eq(aiSettings.guestId, BACKUP_GUEST_ID)).get();
-    if (backupAiSettings) transaction.insert(aiSettings).values({ ...backupAiSettings, guestId }).run();
-
-    const backupWords = transaction.select().from(words).where(eq(words.guestId, BACKUP_GUEST_ID)).all();
-    insertInBatches(backupWords.map((word) => ({ ...word, guestId })), (batch) => transaction.insert(words).values(batch).run());
-
-    const backupWordTags = transaction.select().from(wordTags).where(eq(wordTags.guestId, BACKUP_GUEST_ID)).all();
-    insertInBatches(backupWordTags.map((tag) => ({ ...tag, guestId })), (batch) => transaction.insert(wordTags).values(batch).run());
-
-    const backupLessons = transaction.select().from(userLessons).where(eq(userLessons.guestId, BACKUP_GUEST_ID)).all();
-    insertInBatches(backupLessons.map((lesson) => ({ ...lesson, guestId })), (batch) => transaction.insert(userLessons).values(batch).run());
-
-    const backupProgress = transaction.select().from(lessonProgress).where(eq(lessonProgress.guestId, BACKUP_GUEST_ID)).all();
-    insertInBatches(backupProgress.map((progress) => ({ ...progress, guestId })), (batch) => transaction.insert(lessonProgress).values(batch).run());
-
-    const backupPages = transaction.select().from(completedPages).where(eq(completedPages.guestId, BACKUP_GUEST_ID)).all();
-    insertInBatches(backupPages.map((page) => ({ ...page, guestId })), (batch) => transaction.insert(completedPages).values(batch).run());
-
-    const backupActivity = transaction.select().from(activityLogs).where(eq(activityLogs.guestId, BACKUP_GUEST_ID)).all();
-    insertInBatches(backupActivity.map((activity) => ({ ...activity, guestId })), (batch) => transaction.insert(activityLogs).values(batch).run());
-
-    const backupChallenges = transaction.select().from(challenges).where(eq(challenges.guestId, BACKUP_GUEST_ID)).all();
-    insertInBatches(backupChallenges.map((challenge) => ({ ...challenge, guestId })), (batch) => transaction.insert(challenges).values(batch).run());
-
-    transaction.update(appMetadata).set({ value: `claimed:${guestId}` }).where(eq(appMetadata.key, BACKUP_SEED_KEY)).run();
-    transaction.delete(guestProfiles).where(eq(guestProfiles.id, BACKUP_GUEST_ID)).run();
-    return true;
-  }
-
   function ensureGuest(guestId: string): void {
-    db.transaction((transaction) => {
-      const existing = transaction.select({ id: guestProfiles.id }).from(guestProfiles)
-        .where(eq(guestProfiles.id, guestId)).get();
-      if (existing) return;
+    const existing = db.select({ id: guestProfiles.id }).from(guestProfiles)
+      .where(eq(guestProfiles.id, guestId)).get();
+    if (existing) return;
 
-      if (!claimBackupDataset(transaction, guestId)) insertDefaultGuest(transaction, guestId);
+    if (guestId === LOCAL_PROFILE_ID) {
+      initializeProfileFromBackup(db, guestId, readBackupFile());
+      return;
+    }
+
+    db.transaction((transaction) => {
+      const current = transaction.select({ id: guestProfiles.id }).from(guestProfiles)
+        .where(eq(guestProfiles.id, guestId)).get();
+      if (!current) insertDefaultGuest(transaction, guestId);
     }, { behavior: 'immediate' });
   }
 
@@ -267,6 +236,15 @@ export function createLearningRepository(db: RepositoryDatabase) {
       lessonProgress: progress,
       aiSettings: settings,
     };
+  }
+
+  function getProfile(guestId: string): UserProfile {
+    ensureGuest(guestId);
+    const profileRow = db.select().from(guestProfiles).where(eq(guestProfiles.id, guestId)).get();
+    if (!profileRow) throw new Error('Guest profile is missing.');
+
+    const { id: _guestId, ...profile } = profileRow;
+    return profile;
   }
 
   function applyAction(guestId: string, action: StateAction): StateActionResult {
@@ -603,5 +581,5 @@ export function createLearningRepository(db: RepositoryDatabase) {
     }
   }
 
-  return { ensureGuest, getState, applyAction };
+  return { ensureGuest, getState, getProfile, applyAction };
 }

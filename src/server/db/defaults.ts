@@ -168,6 +168,7 @@ export function createDefaultGuestState(nowMs = Date.now()): DefaultGuestState {
     profile: {
       displayName: 'Learner',
       activeLanguage: 'es',
+      readingLevel: 'ALL',
       dailyWordGoal: 250,
       planTier: 'free',
       coins: 338,

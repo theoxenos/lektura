@@ -7,12 +7,15 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { and, eq } from 'drizzle-orm';
 import * as schema from './schema';
-import { BACKUP_GUEST_ID, seedBackupData } from './seed';
+import { seedBackupData } from './seed';
+import { LOCAL_PROFILE_ID } from './profile-id';
+
+const BACKUP_GUEST_ID = LOCAL_PROFILE_ID;
 
 const backup = JSON.parse(readFileSync(new URL('../../../backup.json', import.meta.url), 'utf8')) as
   Parameters<typeof seedBackupData>[1];
 
-test('applies migrations and seeds backup data once without duplicates', () => {
+test('applies migrations and initializes the shared profile from backup once', () => {
   const dataDirectory = resolve(process.cwd(), 'data');
   mkdirSync(dataDirectory, { recursive: true });
   const temporaryDirectory = mkdtempSync(join(dataDirectory, 'seed-test-'));
@@ -61,6 +64,7 @@ test('applies migrations and seeds backup data once without duplicates', () => {
 
     assert.equal(seededProfile?.displayName, state.profile.displayName);
     assert.equal(seededProfile?.activeLanguage, state.profile.activeLanguage);
+    assert.equal(seededProfile?.readingLevel, 'ALL');
     assert.equal(seededProfile?.coins, state.profile.coins);
     assert.equal(seededAiSettings?.localApiKey, backup.lektura_ai_settings_v1.localApiKey);
     assert.equal(seededAiSettings?.localEndpoint, backup.lektura_ai_settings_v1.localEndpoint);
@@ -89,7 +93,7 @@ test('applies migrations and seeds backup data once without duplicates', () => {
     assert.equal(db.select().from(schema.challenges).all().length, state.challenges.length);
     assert.equal(seededChallenge?.progressWords, firstChallenge.progressWords);
     assert.equal(seededChallenge?.joined, firstChallenge.joined);
-    assert.equal(db.select().from(schema.appMetadata).all().length, 1);
+    assert.equal(db.select().from(schema.appMetadata).all().length, 0);
   } finally {
     sqlite.close();
     rmSync(temporaryDirectory, { recursive: true, force: true });

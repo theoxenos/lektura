@@ -1,6 +1,6 @@
-import type { AiSettings, Lesson, TrackedStatus, UserProfile } from '../../types';
+import type { AiSettings, Lesson, ReadingLevel, TrackedStatus, UserProfile } from '../../types';
 
-type PreferencePatch = Partial<Pick<UserProfile, 'dailyWordGoal' | 'autoMarkKnownOnPageTurn' | 'planTier' | 'displayName'>>;
+type PreferencePatch = Partial<Pick<UserProfile, 'dailyWordGoal' | 'autoMarkKnownOnPageTurn' | 'planTier' | 'displayName' | 'readingLevel'>>;
 type ImportLessonInput = {
   title: string;
   language: string;
@@ -54,6 +54,7 @@ const lessonCategories: Lesson['category'][] = [
 const lessonLevels: Lesson['level'][] = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
 const lessonSourceTypes: Lesson['sourceType'][] = ['library', 'text', 'url', 'youtube', 'audio', 'custom'];
 const aiModes: AiSettings['mode'][] = ['off', 'local', 'cloud'];
+const readingLevels: ReadingLevel[] = ['ALL', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
 const dateKeyPattern = /^\d{4}-\d{2}-\d{2}$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -77,12 +78,13 @@ function isDateKey(value: unknown): value is string | undefined {
 }
 
 function parsePreferences(value: unknown): PreferencePatch | null {
-  if (!isRecord(value) || !onlyKeys(value, ['dailyWordGoal', 'autoMarkKnownOnPageTurn', 'planTier', 'displayName'])) return null;
+  if (!isRecord(value) || !onlyKeys(value, ['dailyWordGoal', 'autoMarkKnownOnPageTurn', 'planTier', 'displayName', 'readingLevel'])) return null;
   if (Object.keys(value).length === 0) return null;
   if (value.dailyWordGoal !== undefined && (!Number.isInteger(value.dailyWordGoal) || (value.dailyWordGoal as number) < 1 || (value.dailyWordGoal as number) > 10000)) return null;
   if (value.autoMarkKnownOnPageTurn !== undefined && typeof value.autoMarkKnownOnPageTurn !== 'boolean') return null;
   if (value.planTier !== undefined && !planTiers.includes(value.planTier as UserProfile['planTier'])) return null;
   if (value.displayName !== undefined && !isString(value.displayName, 80)) return null;
+  if (value.readingLevel !== undefined && !readingLevels.includes(value.readingLevel as ReadingLevel)) return null;
   return value as PreferencePatch;
 }
 

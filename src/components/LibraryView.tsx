@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { BookOpen, Globe, Plus, Search, Trash2, Youtube } from 'lucide-react';
-import { Lesson } from '../types';
+import { Lesson, ReadingLevel } from '../types';
 import { COURSES } from '../data/libraryLessons';
 import { getLanguageMeta } from '../data/languages';
 import { computeLessonVocabStats } from '../utils/tokenizer';
@@ -19,13 +19,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenLesson, onOpenIm
     activeWordMap,
     lessonsForActiveLanguage,
     userLessons,
+    updatePreferences,
     deleteUserLesson,
   } = useLearningStore();
 
   const langMeta = getLanguageMeta(profile.activeLanguage);
   const [tab, setTab] = useState<LibraryTab>('all');
   const [search, setSearch] = useState('');
-  const [levelFilter, setLevelFilter] = useState<string>('ALL');
+  const levelFilter = profile.readingLevel;
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
 
   const coursesForLang = useMemo(
@@ -114,7 +115,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenLesson, onOpenIm
 
           <select
             value={levelFilter}
-            onChange={(e) => setLevelFilter(e.target.value)}
+            onChange={(e) => void updatePreferences({ readingLevel: e.target.value as ReadingLevel })}
             aria-label="Filter by level"
             className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg"
           >
@@ -124,6 +125,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenLesson, onOpenIm
             <option value="B1">B1 Intermediate</option>
             <option value="B2">B2 Upper-Int</option>
             <option value="C1">C1 Advanced</option>
+            <option value="C2">C2 Proficient</option>
           </select>
 
           <select
